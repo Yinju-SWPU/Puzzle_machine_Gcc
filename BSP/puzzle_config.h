@@ -83,8 +83,8 @@
 // 原因：完全降到底放置时，电磁铁贴近桌面/已放置好的相邻铁片，容易被旁边的
 // 铁片吸附走，导致放置位置不准。改成只下降 Z_AXIS_DROP_RAD 弧度(比全降的
 // Z_AXIS_LIFT_RAD小得多)，留出一段悬空高度，直接断电磁铁让拼图块自由落下。
-#define Z_AXIS_DROP_RAD           1.0f    // 放置时下降的弧度(正值=向下，和 Z_AXIS_LIFT_RAD 的负值=向上是对应的方向约定)
-#define Z_AXIS_DROP_TRAVEL_MS     150u    // Z轴下降 Z_AXIS_DROP_RAD 这一小段所需的延时(ms)，需要根据实际转速现场标定微调
+#define Z_AXIS_DROP_RAD           4.0f    // 放置时下降的弧度(正值=向下，和 Z_AXIS_LIFT_RAD 的负值=向上是对应的方向约定)
+#define Z_AXIS_DROP_TRAVEL_MS     1000u    // Z轴下降 Z_AXIS_DROP_RAD 这一小段所需的延时(ms)，需要根据实际转速现场标定微调
 
 // --- 旋转轴(Motor_5)动作延时 ---
 #define ROTATE_SETTLE_MS          300u   // 旋转轴下发角度指令后，等待旋转真正到位的延时(ms)
