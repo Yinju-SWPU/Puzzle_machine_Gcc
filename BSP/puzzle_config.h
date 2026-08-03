@@ -33,6 +33,13 @@
 #define RELAY_ON()            HAL_GPIO_WritePin(RELAY_GPIO_Port, RELAY_Pin, GPIO_PIN_SET)
 #define RELAY_OFF()           HAL_GPIO_WritePin(RELAY_GPIO_Port, RELAY_Pin, GPIO_PIN_RESET)
 
+// 有源蜂鸣器 控制宏定义，高电平触发
+// ⚠️ CubeMX 里 PE2 的 Label 实际打的是小写 "buzzer"，生成的宏名跟着是
+// buzzer_GPIO_Port/buzzer_Pin(全小写)，不是 BUZZER_xxx。如果后续把标签改成
+// 大写 BUZZER 重新生成代码，记得把下面两个引用也同步改成大写。
+#define BUZZER_ON()            HAL_GPIO_WritePin(BUZZER_GPIO_Port, BUZZER_Pin, GPIO_PIN_SET)
+#define BUZZER_OFF()           HAL_GPIO_WritePin(BUZZER_GPIO_Port, BUZZER_Pin, GPIO_PIN_RESET)
+
 /* ---------------- 4. 串口协议控制字 ---------------- */
 #define CMD_START_RUN       0x06
 #define CMD_FINISH_ACK      0x07
@@ -76,8 +83,8 @@
 // 原因：完全降到底放置时，电磁铁贴近桌面/已放置好的相邻铁片，容易被旁边的
 // 铁片吸附走，导致放置位置不准。改成只下降 Z_AXIS_DROP_RAD 弧度(比全降的
 // Z_AXIS_LIFT_RAD小得多)，留出一段悬空高度，直接断电磁铁让拼图块自由落下。
-#define Z_AXIS_DROP_RAD           4.0f    // 放置时下降的弧度(正值=向下，和 Z_AXIS_LIFT_RAD 的负值=向上是对应的方向约定)
-#define Z_AXIS_DROP_TRAVEL_MS     1000u    // Z轴下降 Z_AXIS_DROP_RAD 这一小段所需的延时(ms)，需要根据实际转速现场标定微调
+#define Z_AXIS_DROP_RAD           1.0f    // 放置时下降的弧度(正值=向下，和 Z_AXIS_LIFT_RAD 的负值=向上是对应的方向约定)
+#define Z_AXIS_DROP_TRAVEL_MS     150u    // Z轴下降 Z_AXIS_DROP_RAD 这一小段所需的延时(ms)，需要根据实际转速现场标定微调
 
 // --- 旋转轴(Motor_5)动作延时 ---
 #define ROTATE_SETTLE_MS          300u   // 旋转轴下发角度指令后，等待旋转真正到位的延时(ms)
@@ -86,5 +93,8 @@
 #define HOMING_BACKOFF_MM         3.0f   // 回零撞开关后退让的距离(mm)，需大于开关物理释放行程
 #define HOMING_BACKOFF_TIMEOUT_MS 500u   // 退让超时兜底时间(ms)，防止开关粘连导致卡死在退让等待态
 #define Z_HOMING_TIMEOUT_MS       5000u  // Z轴回零超时时间(ms)，超时视为开关故障/机械卡滞，进入报警停机
+
+// --- 蜂鸣器提示音 ---
+#define BUZZER_BEEP_MS            500u   // 蜂鸣器单次鸣叫时长(ms)，非阻塞实现，见 puzzle_logic.c 的 Buzzer_Beep()/Buzzer_Update()
 
 #endif

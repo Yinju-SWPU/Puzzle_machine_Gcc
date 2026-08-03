@@ -37,6 +37,30 @@ static float motor_pos_x = 0, motor_pos_y = 0;
 // 本次 XY 移动预计需要等待的时间(ms)，取代原来依赖CAN读位置反馈的到位判断
 static uint32_t xy_wait_ms = 0;
 
+// 蜂鸣器状态：非阻塞实现，靠 Buzzer_Update() 在每次主循环里检查是否该关掉
+static uint8_t buzzer_active = 0;
+static uint32_t buzzer_off_tick = 0;
+
+/**
+  * @brief  触发一次蜂鸣器提示音(非阻塞)，实际关闭动作交给 Buzzer_Update() 在
+  *         每次 Puzzle_Task_Run() 开头轮询处理，不会用 HAL_Delay 卡住主循环。
+  */
+static void Buzzer_Beep(void) {
+    BUZZER_ON();
+    buzzer_off_tick = HAL_GetTick() + BUZZER_BEEP_MS;
+    buzzer_active = 1;
+}
+
+/**
+  * @brief  蜂鸣器到时关闭，需要每次主循环都调用一次
+  */
+static void Buzzer_Update(void) {
+    if (buzzer_active && (HAL_GetTick() >= buzzer_off_tick)) {
+        BUZZER_OFF();
+        buzzer_active = 0;
+    }
+}
+
 // 引入外部电机句柄及到位标志位数组
 extern QD4310_t Motor_4;
 extern QD4310_t Motor_5;
@@ -176,6 +200,9 @@ static void Move_XY_NonBlocking(float dest_x, float dest_y) {
   */
 void Puzzle_Task_Run(void)
 {
+    // 每次循环都检查一下蜂鸣器该不该关，非阻塞
+    Buzzer_Update();
+
     // ================= 全局硬限位紧急保护 =================
     // 注意：这个保护只有在回零流程结束后，机构已经退让离开开关(见
     // STATE_HOMING_BACKOFF/STATE_HOMING_BACKOFF_WAIT)才是有效的；
@@ -208,6 +235,7 @@ void Puzzle_Task_Run(void)
             break;
 
         case STATE_MOVE_TO_CURR:
+            Buzzer_Beep(); // 开始执行一次抓取放置任务，鸣一声提示
             Move_XY_NonBlocking(cur_x, cur_y);
             state_tick = HAL_GetTick();
             sys_state = STATE_WAIT_CURR_ARRIVE;
@@ -435,6 +463,7 @@ void Puzzle_Task_Run(void)
             if (HAL_GetTick() - state_tick > Z_AXIS_HOMING_LIFT_TRAVEL_MS) {
                 QD4310_SetStepAngle(&Motor_4, Z_AXIS_LIFT_RAD);
                 Send_Homing_Done_To_Pi(); // 回零流程全部完成，上报给上位机
+                Buzzer_Beep(); // 回零完成，鸣一声提示
                 sys_state = STATE_IDLE;
             }
             break;

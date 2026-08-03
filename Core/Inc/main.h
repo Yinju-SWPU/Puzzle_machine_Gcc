@@ -57,6 +57,8 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define BUZZER_Pin GPIO_PIN_2
+#define BUZZER_GPIO_Port GPIOE
 #define RELAY_Pin GPIO_PIN_2
 #define RELAY_GPIO_Port GPIOC
 #define KEY_YL_Pin GPIO_PIN_11
