@@ -1,0 +1,45 @@
+# CMake and compiler output
+/build/
+/cmake-build-*/
+/out/
+/bin/
+/obj/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+*.elf
+*.hex
+*.bin
+*.map
+*.lst
+*.o
+*.obj
+*.a
+*.d
+*.su
+
+# Local CMake configuration
+CMakeUserPresets.json
+
+# IDE and editor state
+/.idea/
+/.vscode/
+/.settings/
+*.launch
+*.uvoptx
+*.ewd
+
+# STM32CubeMX temporary files
+mx.scratch
+*.mxproject.tmp
+
+# Operating-system files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Temporary files
+*.bak
+*.swp
+*~
