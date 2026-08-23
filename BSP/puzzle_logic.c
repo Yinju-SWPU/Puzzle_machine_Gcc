@@ -25,6 +25,9 @@
 PuzzleState_t sys_state = STATE_HOMING_START;
 static uint32_t state_tick = 0;
 
+// 新增：记录是否为上电后或回零后的第一条运动指令
+static uint8_t first_run_flag = 1;
+
 // 上位机下发的逻辑坐标
 float cur_x = 0, cur_y = 0, cur_theta = 0;
 float tgt_x = 0, tgt_y = 0;
@@ -235,7 +238,10 @@ void Puzzle_Task_Run(void)
             break;
 
         case STATE_MOVE_TO_CURR:
-            Buzzer_Beep(); // 开始执行一次抓取放置任务，鸣一声提示
+            if (first_run_flag == 1) {
+                Buzzer_Beep();      // 仅上电或回零后的第一次抓取任务，鸣一声提示
+                first_run_flag = 0; // 响过一次后清零，后续数据发来不再响
+            }
             Move_XY_NonBlocking(cur_x, cur_y);
             state_tick = HAL_GetTick();
             sys_state = STATE_WAIT_CURR_ARRIVE;
@@ -464,6 +470,7 @@ void Puzzle_Task_Run(void)
                 QD4310_SetStepAngle(&Motor_4, Z_AXIS_LIFT_RAD);
                 Send_Homing_Done_To_Pi(); // 回零流程全部完成，上报给上位机
                 Buzzer_Beep(); // 回零完成，鸣一声提示
+                first_run_flag = 1;       // 新增：回零完毕重置标志位，使得下一条新数据发来时能再次响
                 sys_state = STATE_IDLE;
             }
             break;
