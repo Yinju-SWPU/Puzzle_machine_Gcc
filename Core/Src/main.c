@@ -29,9 +29,8 @@
 /* USER CODE BEGIN Includes */
 #include "stdio.h"
 #include "Emm_V5.h"
-#include "board.h"
+#include "can_bus.h"
 #include "QD4310.h"
-#include "fifo.h"
 #include "puzzle_config.h"
 #include "puzzle_logic.h"
 #include "uart_protocol.h"
@@ -107,8 +106,7 @@ int main(void)
   MX_TIM1_Init();
   MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
-  board_init();
-
+  CAN_Bus_Init();
   // /* 测试 */
   // /* 张大头步进电机测试 */
   // HAL_Delay(5000);
@@ -133,15 +131,13 @@ int main(void)
   // 启动 UART 环形 DMA 接收
   extern uint8_t rx_dma_buf[];
   HAL_UART_Receive_DMA(&huart1, rx_dma_buf, 128); // 开启环形搬运
+  UART_Protocol_PostInit();                       // 关闭PE/ERR阻塞式错误响应
 
   HAL_Delay(1);
   QD4310_Enable(&Motor_4);
   HAL_Delay(1);
   QD4310_Enable(&Motor_5);
 
-  uint8_t msg[] = "hello\r\n";
-  HAL_UART_Transmit(&huart1, msg, sizeof(msg) - 1, 100);
-  HAL_UART_Transmit_DMA(&huart1, msg, sizeof(msg) - 1);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -151,8 +147,10 @@ int main(void)
     // 轮询环形缓冲区指令
     UART_RingBuf_Poll();
 
+    CAN_RxBuf_Process();   // 新增
     // 执行底层的分布协同状态机
     Puzzle_Task_Run();
+
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -206,37 +204,6 @@ void SystemClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
-
-void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
-{
-  FDCAN_RxHeaderTypeDef RxHeader;
-  uint8_t RxData[8];
-
-  if (hfdcan->Instance == FDCAN1) {
-    if (HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO0, &RxHeader, RxData) == HAL_OK) {
-
-      // 1. 处理 QD4310 伺服电机反馈 (标准帧 0x500段)
-      if (RxHeader.IdType == FDCAN_STANDARD_ID) {
-        if (RxHeader.Identifier >= 0x500 && RxHeader.Identifier <= 0x508) {
-          uint8_t rx_id = RxHeader.Identifier & 0xFF;
-          if (rx_id == Motor_4.id) QD4310_Update(&Motor_4, RxData);
-          else if (rx_id == Motor_5.id) QD4310_Update(&Motor_5, RxData);
-        }
-      }
-      // 2. 处理 张大头 步进电机反馈 (扩展帧)
-      else if (RxHeader.IdType == FDCAN_EXTENDED_ID) {
-        uint8_t motor_id = (RxHeader.Identifier >> 8) & 0xFF;
-        uint8_t func_code = RxData[0]; // CAN返回帧中，数据第一位通常是功能码
-
-        // 解析 0x3A (读取状态标志) 的返回值
-        if (func_code == 0x3A && motor_id <= 3) {
-          // 数据第2字节包含状态：Bit1 (0x02) 是到位标志
-          emm_motor_reached[motor_id] = (RxData[1] & 0x02) ? 1 : 0;
-        }
-      }
-    }
-  }
-}
 
 /* USER CODE END 4 */
 

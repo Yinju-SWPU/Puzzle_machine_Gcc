@@ -9,12 +9,12 @@
 //    - 逻辑X轴 = 3号电机（原来代码里叫"Y轴电机"的那个）
 //    - 逻辑Y轴 = 1号(主)+2号(镜像副轴)电机（原来代码里叫"X轴电机"的那两个）
 //    下面 X_AXIS_SPEED 用在3号电机上，Y_AXIS_SPEED 用在1/2号电机上。
-#define X_AXIS_SPEED        300  // 逻辑X轴(3号电机)默认运行速度 (RPM)
-#define Y_AXIS_SPEED        300  // 逻辑Y轴(1/2号电机)默认运行速度 (RPM)
-#define XY_AXIS_ACCEL       50    // XY轴加速度档位 (0-255)
+#define X_AXIS_SPEED        500  // 逻辑X轴(3号电机)默认运行速度 (RPM)
+#define Y_AXIS_SPEED        500  // 逻辑Y轴(1/2号电机)默认运行速度 (RPM)
+#define XY_AXIS_ACCEL       200    // XY轴加速度档位 (0-255)
 #define XY_HOMING_SPEED     50   // XY轴回零触碰微动时的慢速 (RPM)
 
-#define Z_AXIS_DOWN_SPEED   (-30.0f) // Z轴下降速度 (RPM)
+#define Z_AXIS_DOWN_SPEED   (-100.0f) // Z轴下降速度 (RPM)
 #define Z_AXIS_LIFT_RAD     (-6.0f)   // Z轴抬起固定弧度
 
 /* ---------------- 2. 机械与脉冲物理映射 ---------------- */
@@ -70,11 +70,11 @@
  */
 
 // --- XY轴移动到位延时(按距离/转速自动估算，这里只配置安全余量) ---
-#define XY_MOVE_TIME_MARGIN_MS    2000u   // XY移动到位延时的安全余量(ms)：覆盖加减速斜坡、CAN指令延迟等
+#define XY_MOVE_TIME_MARGIN_MS    1500u   // XY移动到位延时的安全余量(ms)：覆盖加减速斜坡、CAN指令延迟等
 #define XY_MOVE_TIME_MIN_MS       50u    // XY移动到位延时的最小值(ms)，防止距离极短时算出0延时导致时序错乱
 
 // --- Z轴抓取/放置动作延时 ---
-#define Z_MAGNET_ON_SETTLE_MS     1000u   // 抓取时：继电器吸合(RELAY_ON)后，等待电磁铁磁力稳定再抬Z轴的延时(ms)
+#define Z_MAGNET_ON_SETTLE_MS     500u   // 抓取时：继电器吸合(RELAY_ON)后，等待电磁铁磁力稳定再抬Z轴的延时(ms)
 #define Z_MAGNET_OFF_SETTLE_MS    500u   // 放置时：继电器断开(RELAY_OFF)后，等待拼图块与磁铁完全脱离再抬Z轴的延时(ms)
 #define Z_AXIS_LIFT_TRAVEL_MS     300u   // Z轴下发"抬起"指令后，等待Z轴真正走到位的延时(ms)，抓取/放置两个方向共用
 #define Z_AXIS_HOMING_LIFT_TRAVEL_MS 100u // 回零流程里Z轴抬起后的等待时间(ms)，原代码就比抓取/放置的300ms短，先保留原值

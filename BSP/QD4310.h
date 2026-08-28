@@ -18,7 +18,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
-#include "can.h"
+#include "can_bus.h"
 
 // 命令枚举
 typedef enum {

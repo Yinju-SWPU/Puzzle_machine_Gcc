@@ -33,13 +33,11 @@ enable_language(C ASM)
 
 # Create an executable object type
 add_executable(${CMAKE_PROJECT_NAME}
-        BSP/board.c
-        BSP/can.c
         BSP/Emm_V5.c
-        BSP/fifo.c
         BSP/puzzle_logic.c
         BSP/QD4310.c
-        BSP/uart_protocol.c)
+        BSP/uart_protocol.c
+        BSP/can_bus.c)
 
 # Add STM32CubeMX generated sources
 add_subdirectory(cmake/stm32cubemx)

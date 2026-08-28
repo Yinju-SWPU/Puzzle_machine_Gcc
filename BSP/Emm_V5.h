@@ -1,7 +1,7 @@
 #ifndef __EMM_V5_H
 #define __EMM_V5_H
 
-#include "can.h"
+#include "can_bus.h"
 #include <stdbool.h>
 #include <stdint.h>
 

@@ -1,7 +1,8 @@
 /**
   ******************************************************************************
   * @file    uart_protocol.c
-  * @brief   串口环形缓冲解析 + CRC16 校验 + 自动 ACK 回传 (防 CPU 抢读超前版)
+  * @brief   串口环形缓冲解析 + CRC16 校验 + 自动 ACK 回传
+  *          (防CPU抢读超前版 + 抗噪声不复位版 + 半帧超时自愈版)
   ******************************************************************************
   */
 
@@ -14,8 +15,21 @@
 
 extern DMA_HandleTypeDef hdma_usart1_rx;
 
-uint8_t rx_dma_buf[RX_BUFFER_SIZE];
+uint8_t  rx_dma_buf[RX_BUFFER_SIZE];
 uint32_t rx_read_ptr = 0;
+
+/* ---- 诊断用计数器：可在调试器里直接看，或者后续加到某条上报指令里 ---- */
+volatile uint32_t g_uart_error_count   = 0; // HAL_UART_ErrorCallback 触发次数
+volatile uint32_t g_uart_incomplete_to = 0; // 半截帧超时丢弃次数
+volatile uint32_t g_uart_crc_fail      = 0; // CRC校验失败次数
+
+/* ---- 半截帧超时保护：等一个帧的剩余字节，最多等这么久(ms) ----
+ * 115200波特率下，一帧最长(3+30+4=37字节)理论传输时间约3.2ms，
+ * 这里给足余量：正常网络抖动/CPU繁忙都能扛住，真丢了数据也能及时放弃重新扫描。 */
+#define FRAME_WAIT_TIMEOUT_MS   50u
+
+static uint8_t  frame_pending = 0;      // 是否正在等一个已识别帧头但还没收完的帧
+static uint32_t frame_wait_start = 0;   // 开始等待的时刻(HAL_GetTick())
 
 /**
   * @brief  标准 Modbus CRC16 计算函数
@@ -47,7 +61,24 @@ static void Parse_Run_Command(uint8_t* payload) {
     sys_state = STATE_MOVE_TO_CURR;
 }
 
-// 环形缓冲轮询 (防抢读死锁版)
+/**
+  * @brief  统一的ACK/回包发送：改用DMA发送，且做忙检查，避免和puzzle_logic.c里
+  *         Send_Finish_Ack_To_Pi()/Send_Homing_Done_To_Pi()用的HAL_UART_Transmit_DMA
+  *         互相"撞车"导致某一路发送被HAL直接丢弃(HAL_BUSY)。
+  *         同时避免旧的阻塞式HAL_UART_Transmit(...,100)在总线异常时卡住主循环
+  *         最多100ms——这100ms内DMA仍在收数据，128字节的环形缓冲扛不住100ms的
+  *         流量(115200波特率下100ms≈1150字节)，会被静默覆盖、造成隐性丢包。
+  */
+static void UART1_Send_Nonblocking(uint8_t *buf, uint16_t len) {
+    // 如果上一次发送(不管是这里发的还是puzzle_logic.c发的)还没完成，
+    // 就不再新起一次DMA发送，直接丢弃本次(對於ACK这种非关键回执，
+    // 丢一次不影响功能——上位机该有自己的超时重发机制)。
+    if (huart1.gState == HAL_UART_STATE_READY) {
+        HAL_UART_Transmit_DMA(&huart1, buf, len);
+    }
+}
+
+// 环形缓冲轮询 (防抢读死锁 + 半帧超时自愈版)
 void UART_RingBuf_Poll(void)
 {
     // 获取此时此刻 DMA 硬件真正的写指针
@@ -61,38 +92,46 @@ void UART_RingBuf_Poll(void)
                                   (RX_BUFFER_SIZE - rx_read_ptr + write_ptr);
 
         // ================== 严格的安全拦截屏障 ==================
-        // 找帧头第一字节
         if (rx_dma_buf[rx_read_ptr] == 0xAA) {
 
-            // 【保护1】：如果要查第2个字节(0x55)，前提是必须已经收到了至少2个字节！
             if (available_data < 2) {
-                break; // 暂不处理，等待 DMA 下一次搬运
+                break;
             }
 
             uint32_t nxt = (rx_read_ptr + 1) % RX_BUFFER_SIZE;
             if (rx_dma_buf[nxt] == 0x55) {
 
-                // 【保护2】：如果要查第3个字节(长度)，必须已经收到了至少3个字节！
                 if (available_data < 3) {
+                    // 收到帧头但长度字节还没到——这也算"等半截帧"，
+                    // 开始计时，防止长度字节永远不来导致死等。
+                    if (!frame_pending) {
+                        frame_pending = 1;
+                        frame_wait_start = HAL_GetTick();
+                    } else if (HAL_GetTick() - frame_wait_start > FRAME_WAIT_TIMEOUT_MS) {
+                        // 等太久了，判定这是噪声巧合出的假帧头，放弃，往后挪1字节重新扫描
+                        g_uart_incomplete_to++;
+                        frame_pending = 0;
+                        rx_read_ptr = (rx_read_ptr + 1) % RX_BUFFER_SIZE;
+                        continue;
+                    }
                     break;
                 }
 
                 uint32_t len_idx = (rx_read_ptr + 2) % RX_BUFFER_SIZE;
                 uint8_t len = rx_dma_buf[len_idx];
 
-                // 防死锁：如果收到的是电磁噪声导致的乱码长度，直接跳过
                 if (len > 30) {
+                    frame_pending = 0;
                     rx_read_ptr = (rx_read_ptr + 1) % RX_BUFFER_SIZE;
                     continue;
                 }
 
-                // 计算这一整帧应该有多长
                 uint32_t frame_total_len = 3 + len + 4;
 
-                // 【保护3】：只有收齐了一整帧的所有字节，才开始提数据
                 if (available_data >= frame_total_len) {
+                    // 帧收完了，不管之前有没有在等，都清掉pending状态
+                    frame_pending = 0;
 
-                    // 将环形数据提取到线性数组中处理
                     uint8_t frame_buf[40];
                     for (int i = 0; i < frame_total_len; i++) {
                         frame_buf[i] = rx_dma_buf[(rx_read_ptr + i) % RX_BUFFER_SIZE];
@@ -101,20 +140,26 @@ void UART_RingBuf_Poll(void)
                     uint8_t expected_tail1 = frame_buf[frame_total_len - 2];
                     uint8_t expected_tail2 = frame_buf[frame_total_len - 1];
 
-                    // 校验帧尾
                     if (expected_tail1 == 0x0D && expected_tail2 == 0x0A) {
 
-                        // 校验 CRC
                         uint16_t calc_crc = Calculate_CRC16(frame_buf, 3 + len);
                         uint16_t rx_crc = frame_buf[3 + len] | (frame_buf[3 + len + 1] << 8);
 
                         if (calc_crc == rx_crc) {
 
-                            // 原包回传 ACK (把 AA 改成 BB)
-                            uint8_t ack_buf[40];
+                            // ---- 原包回传 ACK ----
+                            // ⚠️ 关键修复：把 AA 改成 BB 之后，帧内容变了，
+                            // 必须重新计算CRC，否则上位机一验证ACK的CRC必定失败，
+                            // 表现为"每条ACK都像丢包/损坏"——这是纯软件bug，
+                            // 和串口硬件质量无关，之前一直被当成物理丢包的一部分。
+                            static uint8_t ack_buf[40];
                             memcpy(ack_buf, frame_buf, frame_total_len);
                             ack_buf[0] = 0xBB;
-                            HAL_UART_Transmit(&huart1, ack_buf, frame_total_len, 100);
+                            uint16_t ack_crc = Calculate_CRC16(ack_buf, 3 + len);
+                            ack_buf[3 + len]     = ack_crc & 0xFF;
+                            ack_buf[3 + len + 1] = (ack_crc >> 8) & 0xFF;
+
+                            UART1_Send_Nonblocking(ack_buf, frame_total_len);
 
                             // 路由指令
                             uint8_t cmd = frame_buf[3];
@@ -124,44 +169,73 @@ void UART_RingBuf_Poll(void)
                             else if (cmd == CMD_GO_HOME) {
                                 sys_state = STATE_HOMING_START;
                             }
+                        } else {
+                            g_uart_crc_fail++;
                         }
 
-                        // 无论CRC对不对，只要帧尾正确，这批数据就处理完丢弃
                         rx_read_ptr = (rx_read_ptr + frame_total_len) % RX_BUFFER_SIZE;
                         continue;
 
                     } else {
-                        // 尾巴不对，说明 AA 55 是巧合的乱码，只往后推一个字节
                         rx_read_ptr = (rx_read_ptr + 1) % RX_BUFFER_SIZE;
                         continue;
                     }
                 } else {
-                    // 数据合法，但这一帧还没收完，跳出等待
+                    // 帧头+长度都合法，但数据还没收完——开始/继续计时等待
+                    if (!frame_pending) {
+                        frame_pending = 1;
+                        frame_wait_start = HAL_GetTick();
+                    } else if (HAL_GetTick() - frame_wait_start > FRAME_WAIT_TIMEOUT_MS) {
+                        // 剩余字节迟迟不来（大概率是那批数据在链路异常时真丢了），
+                        // 不能死等，放弃这个帧头，只往后挪1字节，让后面新到的
+                        // 数据(哪怕是下一条正常指令)能被重新扫描到，而不是永远
+                        // 卡在这个等不到的半截帧上——这就是防"环形缓冲区卡死"。
+                        g_uart_incomplete_to++;
+                        frame_pending = 0;
+                        rx_read_ptr = (rx_read_ptr + 1) % RX_BUFFER_SIZE;
+                        continue;
+                    }
                     break;
                 }
             } else {
-                // 第 2 个字节不是 0x55，说明当前 0xAA 是垃圾数据
+                frame_pending = 0;
                 rx_read_ptr = (rx_read_ptr + 1) % RX_BUFFER_SIZE;
                 continue;
             }
         } else {
-            // 当前字节连 0xAA 都不是，直接丢弃
             rx_read_ptr = (rx_read_ptr + 1) % RX_BUFFER_SIZE;
         }
     }
 }
 
 /**
+  * @brief  串口初始化收尾：在 main.c 里 HAL_UART_Receive_DMA() 之后调用一次。
+  *         关闭 PE(校验错误)/ERR(帧错误、噪声错误、溢出错误)中断的"阻塞式"
+  *         响应——核心目的是：单字节噪声不再触发整个DMA接收链路复位。
+  *         详细原理见聊天里之前的分析，这里不再重复。
+  */
+void UART_Protocol_PostInit(void) {
+    __HAL_UART_DISABLE_IT(&huart1, UART_IT_PE);
+    __HAL_UART_DISABLE_IT(&huart1, UART_IT_ERR);
+}
+
+/**
   * @brief  HAL 库串口硬件错误恢复回调
+  * @note   关闭PE/ERR中断后，NE/FE/PE基本不会再走到这里；ORE(溢出)理论上
+  *         DMA模式下极少发生，但保留兜底，且这里必须同步rx_read_ptr，
+  *         否则DMA写指针归零而读指针没归零，会导致读到过期垃圾数据。
   */
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
     if (huart->Instance == USART1) {
-        // 清除溢出、帧错误等硬件标志位
+        g_uart_error_count++;
+
         __HAL_UART_CLEAR_OREFLAG(huart);
         __HAL_UART_CLEAR_FEFLAG(huart);
         __HAL_UART_CLEAR_NEFLAG(huart);
 
-        // 重新启动 DMA
+        rx_read_ptr = 0;       // 关键修复：与DMA重启后的写指针重新对齐
+        frame_pending = 0;     // 链路复位了，之前"正在等的半截帧"也作废
+
         HAL_UART_Receive_DMA(&huart1, rx_dma_buf, RX_BUFFER_SIZE);
     }
 }
